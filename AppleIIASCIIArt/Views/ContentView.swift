@@ -64,6 +64,8 @@ struct ContentView: View {
         .background(
             WindowChromeTinter(theme: appSettings.theme)
         )
+        // Show each toolbar button's name under its icon.
+        .background(ToolbarLabelMode())
     }
 
     /// Themed status-bar fill — falls back to the system window background

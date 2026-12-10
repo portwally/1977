@@ -42,6 +42,8 @@ struct VideoConverterView: View {
             vm.stopPlayback()
             vm.cancelProcessing()
         }
+        // Show each toolbar button's name under its icon.
+        .background(ToolbarLabelMode())
     }
 
     // MARK: - Sidebar

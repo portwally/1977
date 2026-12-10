@@ -150,24 +150,36 @@ private struct ChromeBackgroundModifier: ViewModifier {
 
 // MARK: - Toolbar buttons
 
-/// Label for a toolbar button: a large icon with its name underneath, so
-/// the action is clear without hovering for a tooltip. Used by both the
-/// image and video windows. Disabled buttons dim automatically.
+/// Label for a toolbar button. Toolbars on recent macOS draw items inside
+/// a fixed-height capsule, so a custom icon-over-text stack gets its text
+/// clipped. Instead this is a plain `Label`: the window's toolbar is put in
+/// icon-and-label mode (`ToolbarLabelMode`), and macOS draws the title
+/// under each icon itself.
 struct ToolbarButtonLabel: View {
     let title: String
     let systemImage: String
 
     var body: some View {
-        VStack(spacing: 3) {
-            Image(systemName: systemImage)
-                .font(.system(size: 21))
-                .frame(height: 24)
-            Text(title)
-                .chromeFont(.footnote)
-                .lineLimit(1)
-        }
-        .frame(minWidth: 62)
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        Label(title, systemImage: systemImage)
+    }
+}
+
+/// Puts the hosting window's toolbar in icon-and-label mode so every
+/// toolbar button shows its name under the icon. Attach with `.background`.
+struct ToolbarLabelMode: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView(frame: .zero)
+        DispatchQueue.main.async { [weak v] in Self.apply(v?.window) }
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { [weak nsView] in Self.apply(nsView?.window) }
+    }
+
+    private static func apply(_ window: NSWindow?) {
+        guard let toolbar = window?.toolbar,
+              toolbar.displayMode != .iconAndLabel else { return }
+        toolbar.displayMode = .iconAndLabel
     }
 }

@@ -21,7 +21,7 @@ struct HelpView: View {
                 // MARK: - Getting started
 
                 section("Getting Started") {
-                    Text("Drag any image into the window — PNG, JPEG, TIFF, GIF, BMP, or HEIC. Or click the icon in the toolbar to pick a file. The phosphor preview updates live as you adjust settings.")
+                    Text("Drag any image into the window — PNG, JPEG, TIFF, GIF, BMP, or HEIC. Or click **Import** in the toolbar to pick a file. The phosphor preview updates live as you adjust settings.")
                 }
 
                 // MARK: - Column mode
@@ -41,7 +41,7 @@ struct HelpView: View {
 
                 section("Character Ramp") {
                     Text("Each cell's brightness maps to a character from the chosen ramp (dark → light).")
-                    Text("**Apple II Classic** uses characters that render well in PrintChar21. **Standard ASCII** is the classic `\" .:-=+*#%@\"` ramp. **Simple** and **Dense** offer different visual densities. Tick **Custom** to type your own character set — order matters (darkest first).")
+                    Text("**Apple II Classic** uses characters that render well in PrintChar21. **Simple** is the classic `\" .:-=+*#%@\"` ramp; **Standard ASCII** and **Dense** offer finer and coarser gradations. Tick **Custom** to type your own character set — order matters (darkest first).")
                 }
 
                 // MARK: - Adjustments
@@ -86,6 +86,26 @@ struct HelpView: View {
                     bullet("4) LOADER80", "Fast 80-col version. Uses an embedded ML routine to bank-switch into AUX RAM via `PAGE2`.")
 
                     Text("Press a key when the art is displayed to return to the BASIC `]` prompt. Reboot the disk to bring the menu back.")
+                }
+
+                // MARK: - Movies
+
+                section("Converting Movies") {
+                    Text("Click **Convert Movie** in the toolbar (⌘M) to open the movie window. Drag in an MP4 or MOV file, or click **Open Movie** (⌘O). Frames are extracted and converted right away; use the play button, arrows and slider below the preview to check the result.")
+
+                    bullet("**Mode**",
+                           "40-col or 80-col text, 40-col LORES color or 80-col Double-LORES color, or both sizes of text or of color on one disk. The **40 / 80** switch under the preview shows either size.")
+                    bullet("**Frame rate**",
+                           "1, 2, 4, 6 or 8 frames per second. Changing it changes the playback speed only; click **Re-extract** to sample the movie again at the new rate.")
+                    bullet("**Disk format**",
+                           "140 KB or 800 KB floppy (`.po`), or 32 MB hard disk (`.2mg` or `.hdv`). Extraction stops when the chosen disk is full. If you pick a bigger disk afterwards, **Disk Info** asks you to Re-extract to fill it.")
+                    bullet("**Stop**",
+                           "While frames are being extracted, **Re-extract** turns into **Stop**. Stopping keeps the frames extracted so far.")
+                    bullet("**Disk Info**",
+                           "Shows how many frames were extracted, how many fit on the disk and how long playback will last.")
+
+                    Text("Character ramp, brightness, contrast, invert and flip work as for images. Only ramps the Apple II can display are offered.")
+                    Text("Click **Export Disk** (⌘E) to save a bootable disk. With one mode on the disk the movie starts at boot and loops; with several, a menu lets you pick one and returns after each playback. Press Ctrl-Reset to stop. 80-col and Double-LORES need a 128K Apple IIe (extended 80-column card), IIc or IIgs.")
                 }
 
                 // MARK: - Tips
