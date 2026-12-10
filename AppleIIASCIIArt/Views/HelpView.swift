@@ -48,6 +48,7 @@ struct HelpView: View {
 
                 section("Adjustments") {
                     Text("**Brightness** shifts overall tone. **Contrast** stretches or compresses the brightness range. **Invert** flips dark and light — useful for white-on-black originals.")
+                    Text("**Crop Image…** opens a crop box over the preview, locked to the screen's shape: drag it to move, drag a corner to resize, pinch or scroll to zoom. Click **Done Cropping** (or **Done**) when finished.")
                     Text("**Flip Horizontal / Vertical** mirrors the source image before sampling.")
                 }
 

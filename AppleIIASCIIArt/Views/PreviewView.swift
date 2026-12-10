@@ -25,21 +25,7 @@ struct PreviewView: View {
                         .transition(.opacity)
                 }
             }
-            // Crop trigger button — bottom-trailing, visible whenever an image is loaded
-            .overlay(alignment: .bottomTrailing) {
-                if vm.sourceImage != nil && !vm.showCropTool {
-                    Button { vm.showCropTool = true } label: {
-                        Image(systemName: "crop")
-                            .font(.system(size: 14, weight: .medium))
-                            .padding(8)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(14)
-                    .help("Crop source image")
-                    .transition(.opacity)
-                }
-            }
+            // The crop tool is opened from the sidebar's Crop section.
             .animation(.easeInOut(duration: 0.18), value: vm.showCropTool)
         }
     }

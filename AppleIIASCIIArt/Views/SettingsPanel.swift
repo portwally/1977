@@ -12,6 +12,7 @@ struct SettingsPanel: View {
                 rowCountSection
                 rampSection
                 adjustmentsSection
+                cropSection
                 flipSection
                 screenColorSection
             }
@@ -141,6 +142,25 @@ struct SettingsPanel: View {
     }
 
     // MARK: - Flip
+
+    // MARK: - Crop
+
+    /// Opens the crop tool over the preview (and closes it again). Lives in
+    /// the sidebar so it's as easy to find as the other image controls.
+    private var cropSection: some View {
+        section(title: "Crop") {
+            Button {
+                vm.showCropTool.toggle()
+            } label: {
+                Label(vm.showCropTool ? "Done Cropping" : "Crop Image…",
+                      systemImage: vm.showCropTool ? "checkmark" : "crop")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(vm.sourceImage == nil)
+            .help(vm.showCropTool ? "Close the crop tool" : "Choose which part of the image to convert")
+        }
+    }
 
     private var flipSection: some View {
         section(title: "Flip") {
