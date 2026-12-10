@@ -50,9 +50,9 @@ Each platform draws on its native screen aspect ratio (e.g. 280 × 192 for Apple
 
 - **Fifteen retro platforms** with native fonts, palettes, and aspect ratios.
 - **One screen or two** — native row count, or 2× for double-screen output.
-- **Character ramps** — Apple II Classic, Standard ASCII, Simple, Dense, PETSCII Blocks, PETSCII Symbols, CP437 Blocks, plus a custom ramp.
+- **Character ramps** — Apple II Classic, Apple II Blocks, Standard ASCII, Simple, Dense, PETSCII Blocks, PETSCII Symbols, PETSCII Lines, CP437 Blocks, plus a custom ramp. Each character covers an equal share of the brightness range.
 - **Character picker popover** — every glyph in the platform's font in a scrollable grid; click to build your custom ramp.
-- **Live crop tool** — draggable, resizable selection box with locked aspect ratio, rule-of-thirds grid, pinch-zoom, two-finger pan, and mouse-wheel zoom.
+- **Live crop tool** — opened with **Crop Image…** in the sidebar: draggable, resizable selection box with locked aspect ratio, rule-of-thirds grid, pinch-zoom, two-finger pan, and mouse-wheel zoom. Switching platforms reshapes the box to the new screen's aspect ratio.
 - **Per-platform colour memory** — phosphor systems get a green / amber / white radio, palette systems get full FG/BG swatch pickers (16 colours for C64/C128/VIC-20/CGA/Atari, 8 for Spectrum/Amiga). Your last selection per platform is remembered.
 - **Brightness, contrast, invert** with live preview (debounced 150 ms).
 - **Horizontal and vertical flip.**
@@ -86,9 +86,13 @@ Each disk carries:
 - **ART40.BIN / ART80.BIN** — raw screen-memory dumps the loaders BLOAD.
 - **STARTUP** — auto-runs at boot, shows the picker, smart-RUNs the chosen program with `PRINT CHR$(4);"-FILENAME"`.
 
+With **48 rows (2 screens)** selected, ART40 / ART80 print all 48 rows and scroll, while the loaders' screen dumps use a separate 24-row conversion so the whole picture fits one screen.
+
 ## Movie → Apple II video
 
-Drop an MP4 or MOV into the **Video** window and 1977 streams every frame through the same ASCII / LORES converter, then writes a bootable ProDOS disk that plays the video back on real Apple II / IIgs hardware. Four output modes ship on one disk — 40-col text, 80-col text, 40-col LORES color, 80-col Double-LORES color — with a built-in 6502 ML player that streams frames from disk into text-page 1 in real time.
+Click **Convert Movie** (⌘M) and drop an MP4 or MOV into the movie window. 1977 samples the movie at the chosen frame rate, converts each frame on the GPU (Metal) with the same settings as the image converter, then writes a bootable ProDOS disk that plays the video back on real Apple II / IIgs hardware. Four output modes — 40-col text, 80-col text, 40-col LORES color, 80-col Double-LORES color — can share one disk, with a built-in 6502 ML player that streams frames from disk into text page 1 in real time.
+
+- **Extraction** — stops when the chosen disk is full, so long movies are ready quickly. After switching to a bigger disk, Disk Info offers **Re-extract** to fill it. While extracting, the button becomes **Stop**, which keeps the frames so far. Frames are kept JPEG-compressed in memory for re-conversion when you change a setting.
 
 - **Disk formats** — 140 KB or 800 KB floppy (`.po`), or a 32 MB hard-disk image (`.2mg` / `.hdv`). The Disk Info panel shows how many frames fit; the limit is computed from the exact size of the ProDOS system files and players, so an export at the stated maximum always succeeds. A single frames file is capped at ProDOS's 16 MB file limit.
 - **Frame rate** — 1, 2, 4, 6 or 8 fps. The player paces playback with a calibrated delay on top of the disk read time, so the slow rates (1 and 2 fps) run at the chosen speed; faster rates are limited by how quickly the disk can stream frames.
@@ -127,9 +131,9 @@ xcodebuild -project AppleIIASCIIArt.xcodeproj -scheme AppleIIASCIIArt -configura
 ## How it works
 
 1. The source image is cropped to the selection rect (or the largest centred AR-matched rect if you haven't moved it), then aspect-fill scaled into the chosen platform's display canvas.
-2. The canvas is downsampled to a `cols × rows` bitmap — one pixel per character cell.
+2. The canvas is downsampled to a `cols × rows` sRGB bitmap — one pixel per character cell. (Movie frames use a Metal compute shader that averages each cell the same way.)
 3. Per-cell brightness is computed via BT.709 luminance (`0.2126 R + 0.7152 G + 0.0722 B`) after applying brightness/contrast adjustments.
-4. The 0.0 → 1.0 brightness value indexes into the chosen character ramp (dark → light).
+4. The 0.0 → 1.0 brightness value picks a character from the chosen ramp (dark → light); the range is split into equal parts, one per character.
 5. The grid is rendered live in the platform's font, at the platform's foreground / background colour, with optional flips and inversion.
 
 ## Fonts

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Help: new "Converting Movies" section
 - The drop zone button reads **Import…**, matching the toolbar
 - Changing the platform reshapes the crop box to the new screen's aspect ratio
+- The crop tool is opened from a new **Crop** section in the sidebar (between Adjustments and Flip) instead of a small round button at the bottom right of the preview
+- App Store listing: description now covers the movie converter and all 13 computers; translated into German, French, Italian, Spanish, Portuguese (Portugal), Dutch, Japanese, Korean and Chinese (Simplified and Traditional). The app itself stays in English
 
 ### Fixed
 - Moving a slider in the video window started a new full re-conversion each time without stopping the previous one
@@ -24,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A complete video extraction could be reported as "lost 1" frame
 - A failed image-disk export could leave a partial `.po` behind (the disk is now built in a temporary file)
 - Video players no longer write an "A" (40-col / LORES) or beep (80-col / DLORES) when starting — leftover debugging aids
+- Xcode runtime warning "Publishing changes from within view updates is not allowed" from the Screen Color pickers
 
 ### Removed
 - Unused slideshow, `HELLO` and rename code carried over from another project
