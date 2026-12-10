@@ -49,10 +49,13 @@ struct DiskExporter {
             throw DiskExportError.templateMissing
         }
 
-        // Remove existing destination if user picked an existing file
-        if FileManager.default.fileExists(atPath: url.path) {
-            try? FileManager.default.removeItem(at: url)
-        }
+        // Build the disk in a temporary file and only replace the user's
+        // file once every step has succeeded — a failure part-way no
+        // longer leaves a half-written (or deleted) disk behind.
+        let finalURL = url
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("1977_image_\(UUID().uuidString).po")
+        defer { try? FileManager.default.removeItem(at: url) }
 
         // Step 1 — copy template, rename volume to /ASCII.ART
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -96,6 +99,10 @@ struct DiskExporter {
         let loader80Tokens = ApplesoftTokenizer.tokenize(loaderSource80())
         try await addFile(to: url, name: "LOADER80.BAS",
                           data: loader80Tokens, type: 0xFC, aux: 0x0801)
+
+        // Step 5 — write the finished image over the user's file.
+        let finished = try Data(contentsOf: url)
+        try finished.write(to: finalURL, options: .atomic)
     }
 
     // MARK: - Loader source

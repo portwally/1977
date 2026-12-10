@@ -25,7 +25,11 @@ enum LoresConverter {
         let cellH = screen.height / Double(rows)
 
         // Step 1 — render source into a (cols × 48) bitmap with aspect-fill.
-        guard let bitmap = NSBitmapImageRep(
+        // Tagged sRGB so pixel values are the image's own sRGB values,
+        // like the Metal path reads them. (An untagged calibrated-RGB
+        // bitmap converts to Generic RGB and came out about one ramp
+        // step darker than the GPU result.)
+        guard let bitmap0 = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: cols,
             pixelsHigh: rows,
@@ -36,7 +40,7 @@ enum LoresConverter {
             colorSpaceName: .calibratedRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        ) else {
+        ), let bitmap = bitmap0.retagging(with: .sRGB) else {
             return empty(cols: cols, rows: rows)
         }
 

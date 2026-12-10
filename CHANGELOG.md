@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Video window: extraction stops when the chosen disk is full instead of reading the whole movie; Disk Info offers **Re-extract** after switching to a bigger disk. While extracting, Re-extract becomes **Stop** (keeps the frames so far); closing the window stops extraction
+- Video window stores extracted frames as JPEG — about 30× less memory
+- Character ramps divide the brightness range into equal parts, so the last (brightest) character is used; output is slightly brighter than before
+- Metal (video) conversion averages each character cell instead of sampling its centre, and the CPU path works in sRGB like the GPU path, so video frames match still images much more closely (mean difference under one ramp step, was almost two)
+- Toolbar names are drawn by macOS under each button, in icon-and-label mode
+- Help: new "Converting Movies" section
+- The drop zone button reads **Import…**, matching the toolbar
+- Changing the platform reshapes the crop box to the new screen's aspect ratio
+
+### Fixed
+- Moving a slider in the video window started a new full re-conversion each time without stopping the previous one
+- Image disk with 48 rows: LOADER40 / LOADER80 showed only the top half of the picture, stretched; their screen dumps now use a 24-row conversion
+- Toolbar button names were clipped on recent macOS
+- A complete video extraction could be reported as "lost 1" frame
+- A failed image-disk export could leave a partial `.po` behind (the disk is now built in a temporary file)
+- Video players no longer write an "A" (40-col / LORES) or beep (80-col / DLORES) when starting — leftover debugging aids
+
+### Removed
+- Unused slideshow, `HELLO` and rename code carried over from another project
+
+## [1.5.0] - 2026-10-17
+
 ### Added
 - **Movie → Apple II video converter** (Video window): converts MP4/MOV into a bootable ProDOS disk with a 6502 ML player. Output modes: 40-col text, 80-col text, 40-col LORES color, 80-col Double-LORES color — any combination on one disk, with a STARTUP menu
 - Disk formats: 140 KB and 800 KB floppy (`.po`), 32 MB hard disk (`.2mg`, `.hdv`)

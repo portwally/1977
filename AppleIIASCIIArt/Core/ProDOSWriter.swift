@@ -250,69 +250,6 @@ class ProDOSWriter {
         }
     }
 
-    // MARK: - Rename File
-
-    func renameFile(diskImagePath: URL, oldName: String, newName: String, completion: @escaping (Bool, String) -> Void) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                guard let diskData = NSMutableData(contentsOf: diskImagePath) else {
-                    DispatchQueue.main.async {
-                        completion(false, "Could not read disk image")
-                    }
-                    return
-                }
-
-                guard let (blockNum, entryOffset) = self.findFileEntry(Data(referencing: diskData), fileName: oldName) else {
-                    DispatchQueue.main.async {
-                        completion(false, "File '\(oldName)' not found")
-                    }
-                    return
-                }
-
-                let sanitizedName = self.sanitizeProDOSFilename(newName)
-
-                // Check if new name already exists
-                if self.fileExists(diskData, fileName: sanitizedName) {
-                    DispatchQueue.main.async {
-                        completion(false, "A file named '\(sanitizedName)' already exists")
-                    }
-                    return
-                }
-
-                guard var blockData = self.readBlock(Data(referencing: diskData), blockIndex: blockNum) else {
-                    DispatchQueue.main.async {
-                        completion(false, "Could not read directory block")
-                    }
-                    return
-                }
-
-                let storageType = blockData[entryOffset] >> 4
-                let nameLen = min(sanitizedName.count, 15)
-                blockData[entryOffset] = (storageType << 4) | UInt8(nameLen)
-
-                // Clear old name and write new
-                for i in 0..<15 {
-                    blockData[entryOffset + 1 + i] = 0x00
-                }
-                for (i, char) in sanitizedName.uppercased().prefix(15).enumerated() {
-                    blockData[entryOffset + 1 + i] = UInt8(char.asciiValue ?? 0x20)
-                }
-
-                self.writeBlock(diskData, blockIndex: blockNum, blockData: blockData)
-                try diskData.write(to: diskImagePath, options: .atomic)
-
-                DispatchQueue.main.async {
-                    completion(true, "File renamed successfully")
-                }
-
-            } catch {
-                DispatchQueue.main.async {
-                    completion(false, "Error: \(error.localizedDescription)")
-                }
-            }
-        }
-    }
-
     // MARK: - Private Helpers
 
     private func fileExists(_ diskData: NSMutableData, fileName: String) -> Bool {
@@ -829,41 +766,5 @@ class ProDOSWriter {
         }
 
         return (fileData, fileType, auxType)
-    }
-
-    /// Add a SLIDESHOW program to a disk
-    /// - Parameters:
-    ///   - diskImagePath: Path to the disk image
-    ///   - imageFileNames: List of image filenames on the disk
-    ///   - completion: Callback with success/failure
-    func addSlideshowProgram(diskImagePath: URL,
-                             imageFileNames: [String],
-                             completion: @escaping (Bool, String) -> Void) {
-        let slideshowData = ApplesoftTokenizer.generateSlideshow(fileNames: imageFileNames)
-
-        // Applesoft BASIC file type is $FC, auxtype is $0801 (start address)
-        addFile(diskImagePath: diskImagePath,
-                fileName: "SLIDESHOW",
-                fileData: slideshowData,
-                fileType: 0xFC,  // BAS
-                auxType: 0x0801, // Standard BASIC start address
-                completion: completion)
-    }
-
-    /// Add a STARTUP program that auto-runs SLIDESHOW
-    func addStartupProgram(diskImagePath: URL,
-                           completion: @escaping (Bool, String) -> Void) {
-        // Create a simple STARTUP program that runs SLIDESHOW
-        let startupSource = """
-        10 PRINT CHR$(4);"RUN SLIDESHOW"
-        """
-        let startupData = ApplesoftTokenizer.tokenize(startupSource)
-
-        addFile(diskImagePath: diskImagePath,
-                fileName: "STARTUP",
-                fileData: startupData,
-                fileType: 0xFC,  // BAS
-                auxType: 0x0801,
-                completion: completion)
     }
 }

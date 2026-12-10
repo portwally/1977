@@ -43,12 +43,9 @@ enum VideoMLPlayer {
     static let play40Bytes: [UInt8] = play40Pre.bytes
 
     private static let play40Core: [UInt8] = [
-        // --- Header: JMP to ENTRY_STUB, then the patchable data bytes ---
+        // --- Header: JMP to INIT, then the patchable data bytes ---
         // BRUN lands at $0900, so $0900-$0902 must be executable.
-        // Entry goes via a diagnostic stub at $0977 (in the padding
-        // area) that writes 'A' to $0400 and then falls into the
-        // real INIT at $0906 — gives us proof-of-life on screen.
-        0x4C, 0x77, 0x09,       // $0900 JMP $0977   (ENTRY_STUB)
+        0x4C, 0x06, 0x09,       // $0900 JMP $0906   (INIT)
         0x00,                   // $0903 FRAME_LO   [patched at file offset 3]
         0x00,                   // $0904 FRAME_HI   [patched at file offset 4]
         0x00,                   // $0905 FPS_DLY    [patched at file offset 5]
@@ -131,12 +128,11 @@ enum VideoMLPlayer {
         // sees a flashing letter on failure instead of a blank prompt.
         0x8D, 0x00, 0x04,       // $0973 STA $0400   (display error code)
         0x60,                   // $0976 RTS
-        // --- ENTRY_STUB at $0977 (jumped to from JMP at $0900) ---
-        // Write a normal-video 'A' at $0400 as proof the player ran,
-        // then fall into the real INIT at $0906.
-        0xA9, 0xC1,             // $0977 LDA #$C1    ('A', high-bit-set = normal video)
-        0x8D, 0x00, 0x04,       // $0979 STA $0400   (top-left of text page 1)
-        0x4C, 0x06, 0x09,       // $097C JMP $0906   (real INIT)
+        // --- Unused at $0977: former debug entry stub (wrote 'A' to
+        // $0400). Kept so every address after it stays the same. ---
+        0xEA, 0xEA,             // $0977 NOP NOP
+        0xEA, 0xEA, 0xEA,       // $0979 NOP NOP NOP
+        0x4C, 0x06, 0x09,       // $097C JMP $0906   (INIT)
         0x00,                   // $097F padding
 
         // --- Data at $0980 ---
@@ -307,11 +303,8 @@ enum VideoMLPlayer {
     }()
 
     private static let play80Core: [UInt8] = [
-        // --- Header: JMP to ENTRY_STUB, then the patchable data bytes ---
-        // Entry goes via a diagnostic stub at $099A (in the padding
-        // area between code and data) that beeps and falls into the
-        // real INIT — gives us audible proof-of-life.
-        0x4C, 0x9A, 0x09,       // $0900 JMP $099A   (ENTRY_STUB)
+        // --- Header: JMP to INIT, then the patchable data bytes ---
+        0x4C, 0x06, 0x09,       // $0900 JMP $0906   (INIT)
         0x00,                   // $0903 FRAME_LO   [patched at file offset 3]
         0x00,                   // $0904 FRAME_HI   [patched at file offset 4]
         0x00,                   // $0905 FPS_DLY    [patched at file offset 5]
@@ -413,10 +406,10 @@ enum VideoMLPlayer {
         // the standard 40-col text page visible to the user.
         0x8D, 0x00, 0x04,       // $0996 STA $0400   (display error code)
         0x60,                   // $0999 RTS
-        // --- ENTRY_STUB at $099A (jumped to from JMP at $0900) ---
-        // Beep audibly to prove the player ran, then fall into INIT.
-        0x20, 0xDD, 0xFB,       // $099A JSR $FBDD   (BELL1 — beep)
-        0x4C, 0x06, 0x09,       // $099D JMP $0906   (real INIT)
+        // --- Unused at $099A: former debug entry stub (beeped).
+        // Kept so every address after it stays the same. ---
+        0xEA, 0xEA, 0xEA,       // $099A NOP NOP NOP
+        0x4C, 0x06, 0x09,       // $099D JMP $0906   (INIT)
 
         // --- Data at $09A0 ---
         0x00,                   // $09A0 REMAIN_LO

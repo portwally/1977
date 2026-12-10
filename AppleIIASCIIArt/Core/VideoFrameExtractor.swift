@@ -47,6 +47,15 @@ enum VideoFrameExtractor {
     /// Cap on the downsampled long edge, in pixels.
     private static let maxFrameSide: CGFloat = 320
 
+    /// Frames a clip of `duration` seconds yields at `fps`: one per target
+    /// time `i / fps` that lies before the end. (`floor(d × fps) + 1`
+    /// also counted a target at exactly the end, where no source frame
+    /// exists, so a whole extraction was reported as "lost 1".)
+    static func frameCount(duration: Double, fps: Double) -> Int {
+        guard duration > 0, fps > 0 else { return 1 }
+        return max(1, Int(ceil(duration * fps - 1e-9)))
+    }
+
     /// Probe a movie file and return its duration in seconds.
     static func duration(of url: URL) async throws -> Double {
         let asset = AVURLAsset(url: url, options: assetOptions)
@@ -81,8 +90,8 @@ enum VideoFrameExtractor {
                     async let ts = asset.loadTracks(withMediaType: .video)
                     durationCM = try await d
                     let tracks = try await ts
-                    appLog("VideoFrameExtractor [v4]: streamFrames called url=\(url.lastPathComponent) durationOverride=\(durationOverride) fps=\(fps) maxFrames=\(maxFrames)")
-                    appLog("VideoFrameExtractor [v4]: found \(tracks.count) video track(s)")
+                    appLog("VideoFrameExtractor: streamFrames called url=\(url.lastPathComponent) durationOverride=\(durationOverride) fps=\(fps) maxFrames=\(maxFrames)")
+                    appLog("VideoFrameExtractor: found \(tracks.count) video track(s)")
                     guard let t = tracks.first else {
                         continuation.finish(throwing: ExtractError.noVideoTrack)
                         return
@@ -106,14 +115,14 @@ enum VideoFrameExtractor {
                     if durationOverride > 0 { return durationOverride }
                     return assetSec
                 }()
-                let totalFromFPS = Int(floor(durationSec * fps)) + 1
+                let totalFromFPS = frameCount(duration: durationSec, fps: fps)
                 let total = max(1, min(totalFromFPS, maxFrames))
 
                 if trackSec.isFinite && trackSec > 0 && trackSec < durationSec * 0.9 {
-                    appLog("VideoFrameExtractor [v4]: ⚠️ FRAG-MP4 track=\(String(format: "%.1f", trackSec))s << using=\(String(format: "%.1f", durationSec))s")
+                    appLog("VideoFrameExtractor: ⚠️ FRAG-MP4 track=\(String(format: "%.1f", trackSec))s << using=\(String(format: "%.1f", durationSec))s")
                 }
-                appLog("VideoFrameExtractor [v4]: override=\(durationOverride)s asset=\(String(format: "%.3f", assetSec))s track=\(String(format: "%.3f", trackSec))s USING=\(String(format: "%.3f", durationSec))s")
-                appLog("VideoFrameExtractor [v4]: totalFromFPS=\(totalFromFPS) maxFrames=\(maxFrames) TOTAL=\(total) chunks=\(max(1, Int(ceil(durationSec / chunkSeconds))))")
+                appLog("VideoFrameExtractor: override=\(durationOverride)s asset=\(String(format: "%.3f", assetSec))s track=\(String(format: "%.3f", trackSec))s USING=\(String(format: "%.3f", durationSec))s")
+                appLog("VideoFrameExtractor: totalFromFPS=\(totalFromFPS) maxFrames=\(maxFrames) TOTAL=\(total) chunks=\(max(1, Int(ceil(durationSec / chunkSeconds))))")
 
                 let frameInterval: Double = 1.0 / fps
                 let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -211,7 +220,7 @@ enum VideoFrameExtractor {
                            (exitError != nil ? " error=\(exitError!)" : ""))
                 }
 
-                appLog("VideoFrameExtractor [v4]: DONE — extracted \(nextIdx) frames, " +
+                appLog("VideoFrameExtractor: DONE — extracted \(nextIdx) frames, " +
                        "\(totalSamples) samples across \(totalChunks) chunks")
                 continuation.finish()
             }

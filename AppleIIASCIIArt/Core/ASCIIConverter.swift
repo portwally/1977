@@ -18,7 +18,11 @@ class ASCIIConverter {
 
         // Step 1: create an NSBitmapImageRep of size (cols × rows).
         // This represents the downsampled image at character resolution.
-        guard let bitmapRep = NSBitmapImageRep(
+        // Tagged sRGB so pixel values are the image's own sRGB values,
+        // like the Metal path reads them. (An untagged calibrated-RGB
+        // bitmap converts to Generic RGB and came out about one ramp
+        // step darker than the GPU result.)
+        guard let bitmapRep0 = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: cols,
             pixelsHigh: rows,
@@ -29,7 +33,7 @@ class ASCIIConverter {
             colorSpaceName: .calibratedRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        ) else {
+        ), let bitmapRep = bitmapRep0.retagging(with: .sRGB) else {
             return empty(cols: cols, rows: rows)
         }
 

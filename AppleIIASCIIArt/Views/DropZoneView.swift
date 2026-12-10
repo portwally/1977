@@ -10,7 +10,7 @@ struct DropZoneView: View {
     /// Optional second line — typically a "supported formats" hint.
     var subtitle: String? = nil
     /// Primary-action button label.
-    var buttonLabel: String = "Open Image…"
+    var buttonLabel: String = "Import…"
     /// SF Symbol shown above the title.
     var iconName: String = "photo.badge.plus"
     /// UTTypes accepted for drag-and-drop. The default covers still images;

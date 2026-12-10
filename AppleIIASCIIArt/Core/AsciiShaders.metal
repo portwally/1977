@@ -6,10 +6,11 @@
 //  the CPU `ASCIIConverter.convert(image:settings:)` pipeline:
 //
 //    1. Aspect-fill the source into the platform's native screen size.
-//    2. Sample the center of each character cell.
+//    2. Average each character cell (4×4 bilinear taps), approximating
+//       the CPU path's high-quality downscale.
 //    3. Apply brightness offset + contrast factor in sRGB-encoded byte
-//       space (255-scaled), matching the CPU code exactly so the output
-//       is bit-identical to the CPU path.
+//       space (255-scaled), the same formula as the CPU code. Results
+//       are close to the CPU path but not bit-identical.
 //    4. Compute BT.709 luminance (0.2126 R + 0.7152 G + 0.0722 B).
 //    5. Optionally invert.
 //    6. Optionally flip horizontally / vertically — applied as a write-
@@ -35,6 +36,39 @@ struct ConvertParams {
     uint   flipV;         // 0 / 1
 };
 
+// Average colour of one grid cell. The cell is aspect-filled into the
+// platform screen exactly as the CPU path does, then its footprint in the
+// source is covered by a 4×4 grid of bilinear taps. The CPU path draws
+// the source into a cols×rows bitmap with high-quality interpolation,
+// i.e. it also averages the whole cell; a single centre sample (as used
+// before) picked up fine detail and noise the CPU version smooths out.
+static float4 cellAverage(texture2d<float, access::sample> source,
+                          constant ConvertParams &params,
+                          uint2 gid)
+{
+    float cellW = float(params.screenSize.x) / float(params.gridSize.x);
+    float cellH = float(params.screenSize.y) / float(params.gridSize.y);
+
+    float scaleX = float(params.screenSize.x) / float(params.sourceSize.x);
+    float scaleY = float(params.screenSize.y) / float(params.sourceSize.y);
+    float scale  = max(scaleX, scaleY);
+    float offX = (float(params.screenSize.x) - float(params.sourceSize.x) * scale) * 0.5;
+    float offY = (float(params.screenSize.y) - float(params.sourceSize.y) * scale) * 0.5;
+
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float4 sum = float4(0.0);
+    for (uint j = 0u; j < 4u; ++j) {
+        for (uint i = 0u; i < 4u; ++i) {
+            float sx = (float(gid.x) + (float(i) + 0.5) / 4.0) * cellW;
+            float sy = (float(gid.y) + (float(j) + 0.5) / 4.0) * cellH;
+            float2 uv = float2((sx - offX) / scale, (sy - offY) / scale)
+                      / float2(params.sourceSize);
+            sum += source.sample(s, uv);
+        }
+    }
+    return sum / 16.0;
+}
+
 kernel void convertToLuminance(
     texture2d<float, access::sample> source [[texture(0)]],
     device uchar                    *output [[buffer(0)]],
@@ -44,29 +78,8 @@ kernel void convertToLuminance(
     // Guard against threadgroup-rounding overflow.
     if (gid.x >= params.gridSize.x || gid.y >= params.gridSize.y) { return; }
 
-    // --- 1. Cell center in screen coordinates ---
-    float cellW = float(params.screenSize.x) / float(params.gridSize.x);
-    float cellH = float(params.screenSize.y) / float(params.gridSize.y);
-    float cellX = (float(gid.x) + 0.5) * cellW;
-    float cellY = (float(gid.y) + 0.5) * cellH;
-
-    // --- 2. Aspect-fill: map screen coord → source coord ---
-    float scaleX = float(params.screenSize.x) / float(params.sourceSize.x);
-    float scaleY = float(params.screenSize.y) / float(params.sourceSize.y);
-    float scale  = max(scaleX, scaleY);
-    float scaledW = float(params.sourceSize.x) * scale;
-    float scaledH = float(params.sourceSize.y) * scale;
-    float offX = (float(params.screenSize.x) - scaledW) * 0.5;
-    float offY = (float(params.screenSize.y) - scaledH) * 0.5;
-
-    float srcX = (cellX - offX) / scale;
-    float srcY = (cellY - offY) / scale;
-
-    // Normalised UV for sampling.
-    float2 uv = float2(srcX, srcY) / float2(params.sourceSize);
-
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float4 color = source.sample(s, uv);
+    // --- 1-2. Average colour of the cell (aspect-fill, area sample) ---
+    float4 color = cellAverage(source, params, gid);
 
     // --- 3. Brightness / contrast (matches CPU code byte-for-byte) ---
     float r = color.r * 255.0;
@@ -131,26 +144,8 @@ kernel void convertToLores(
 ) {
     if (gid.x >= params.gridSize.x || gid.y >= params.gridSize.y) { return; }
 
-    // Aspect-fill: same as the luminance kernel.
-    float cellW = float(params.screenSize.x) / float(params.gridSize.x);
-    float cellH = float(params.screenSize.y) / float(params.gridSize.y);
-    float cellX = (float(gid.x) + 0.5) * cellW;
-    float cellY = (float(gid.y) + 0.5) * cellH;
-
-    float scaleX = float(params.screenSize.x) / float(params.sourceSize.x);
-    float scaleY = float(params.screenSize.y) / float(params.sourceSize.y);
-    float scale  = max(scaleX, scaleY);
-    float scaledW = float(params.sourceSize.x) * scale;
-    float scaledH = float(params.sourceSize.y) * scale;
-    float offX = (float(params.screenSize.x) - scaledW) * 0.5;
-    float offY = (float(params.screenSize.y) - scaledH) * 0.5;
-
-    float srcX = (cellX - offX) / scale;
-    float srcY = (cellY - offY) / scale;
-    float2 uv  = float2(srcX, srcY) / float2(params.sourceSize);
-
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float4 color = source.sample(s, uv);
+    // Average colour of the cell — same as the luminance kernel.
+    float4 color = cellAverage(source, params, gid);
 
     // Brightness / contrast (byte-space, same as luminance kernel).
     float r = color.r * 255.0;

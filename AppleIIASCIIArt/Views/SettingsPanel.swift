@@ -46,6 +46,8 @@ struct SettingsPanel: View {
                 // Drop any custom-ramp characters the new platform's font
                 // can't render (they'd otherwise show as '?' boxes).
                 vm.pruneCustomRampToFont(newPlatform.fontName)
+                // Match the crop box to the new screen shape.
+                vm.fitCropToPlatform()
             }
         }
     }

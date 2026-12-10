@@ -114,6 +114,32 @@ class ConverterViewModel: ObservableObject {
         }
     }
 
+    /// Reshape the existing crop to the current platform's aspect ratio,
+    /// keeping its centre and height where possible. Called after the
+    /// platform changes so the crop box matches the new screen shape
+    /// (otherwise the converter would silently crop it a second time).
+    func fitCropToPlatform() {
+        guard let img = sourceImage, img.size.width > 0, img.size.height > 0 else { return }
+        let imgW = img.size.width, imgH = img.size.height
+        let ar   = settings.platform.aspectRatio
+        let cur  = cropRectNorm
+
+        // Work in source pixels, where the aspect ratio is meaningful.
+        var h = cur.height * imgH
+        var w = h * ar
+        if w > imgW { w = imgW; h = w / ar }
+        if h > imgH { h = imgH; w = h * ar }
+
+        let cx = cur.midX * imgW, cy = cur.midY * imgH
+        let x  = min(max(cx - w / 2, 0), imgW - w)
+        let y  = min(max(cy - h / 2, 0), imgH - h)
+        let next = CGRect(x: x / imgW, y: y / imgH, width: w / imgW, height: h / imgH)
+        if abs(next.width - cur.width) > 0.0005 || abs(next.height - cur.height) > 0.0005 ||
+           abs(next.minX - cur.minX) > 0.0005 || abs(next.minY - cur.minY) > 0.0005 {
+            cropRectNorm = next
+        }
+    }
+
     func loadDroppedProviders(_ providers: [NSItemProvider]) {
         guard let provider = providers.first else { return }
 

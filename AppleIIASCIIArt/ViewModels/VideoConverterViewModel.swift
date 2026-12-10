@@ -355,7 +355,7 @@ final class VideoConverterViewModel: ObservableObject {
 
         // Frames in the source at this fps, and how many of them we take:
         // no more than the selected disk can hold.
-        let available     = max(1, Int(floor(videoDuration * fps)) + 1)
+        let available     = VideoFrameExtractor.frameCount(duration: videoDuration, fps: fps)
         let extractionCap = min(available, max(1, maxFrames))
         extractionHitDiskLimit = false
 
