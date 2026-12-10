@@ -291,32 +291,38 @@ struct SettingsPanel: View {
     }
 
     // MARK: - Bindings into ConversionSettings's per-platform color memory
+    //
+    // Each setter writes only when the value actually changes. Any write to
+    // `vm.settings` republishes it, and the segmented / radio pickers write
+    // their current selection back while SwiftUI is still updating the view
+    // (e.g. when the Screen Color section appears) — which Xcode reports as
+    // "Publishing changes from within view updates is not allowed".
 
     private var phosphorBinding: Binding<ConversionSettings.ScreenColor> {
         Binding(
             get: { vm.settings.currentPhosphor },
-            set: { vm.settings.currentPhosphor = $0 }
+            set: { if vm.settings.currentPhosphor != $0 { vm.settings.currentPhosphor = $0 } }
         )
     }
 
     private var paletteModeBinding: Binding<Bool> {
         Binding(
             get: { vm.settings.currentUsesPalette },
-            set: { vm.settings.currentUsesPalette = $0 }
+            set: { if vm.settings.currentUsesPalette != $0 { vm.settings.currentUsesPalette = $0 } }
         )
     }
 
     private var fgBinding: Binding<Int> {
         Binding(
             get: { vm.settings.paletteFGIndex },
-            set: { vm.settings.paletteFGIndex = $0 }
+            set: { if vm.settings.paletteFGIndex != $0 { vm.settings.paletteFGIndex = $0 } }
         )
     }
 
     private var bgBinding: Binding<Int> {
         Binding(
             get: { vm.settings.paletteBGIndex },
-            set: { vm.settings.paletteBGIndex = $0 }
+            set: { if vm.settings.paletteBGIndex != $0 { vm.settings.paletteBGIndex = $0 } }
         )
     }
 
