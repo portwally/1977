@@ -38,7 +38,10 @@ struct VideoConverterView: View {
             vm.loadDroppedProviders(providers)
             return true
         }
-        .onDisappear { vm.stopPlayback() }
+        .onDisappear {
+            vm.stopPlayback()
+            vm.cancelProcessing()
+        }
     }
 
     // MARK: - Sidebar
@@ -94,15 +97,27 @@ struct VideoConverterView: View {
                         .chromeFont(.caption)
                         .chromeForeground(.secondary)
                     Spacer()
-                    Button {
-                        Task { @MainActor in await vm.processFrames() }
-                    } label: {
-                        Label("Re-extract", systemImage: "arrow.clockwise")
-                            .labelStyle(.titleAndIcon)
+                    if vm.isExtracting {
+                        // Stop keeps the frames extracted so far.
+                        Button {
+                            vm.cancelProcessing()
+                        } label: {
+                            Label("Stop", systemImage: "stop.fill")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .controlSize(.small)
+                        .help("Stop extracting — keeps the frames extracted so far")
+                    } else {
+                        Button {
+                            vm.startProcessing()
+                        } label: {
+                            Label("Re-extract", systemImage: "arrow.clockwise")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .controlSize(.small)
+                        .disabled(vm.isBusy)
+                        .help("Re-extract frames from the source at \(Int(vm.targetFPS)) fps — replaces the current frame buffer")
                     }
-                    .controlSize(.small)
-                    .disabled(vm.isExtracting || vm.isConverting)
-                    .help("Re-extract frames from the source at \(Int(vm.targetFPS)) fps — replaces the current frame buffer")
                 }
             }
         }
@@ -241,6 +256,14 @@ struct VideoConverterView: View {
                                        Int(vm.targetFPS)))
             infoRow("Frame size", "\(vm.colMode.bytesPerFrame) B")
             infoRow("Export size", formatBytes(willExport * vm.colMode.bytesPerFrame))
+            if vm.canExtractMore && !vm.isBusy {
+                // Extraction stops at the disk capacity in force at the
+                // time; a bigger disk or a smaller mode can hold more.
+                Text("This disk holds more frames than were extracted. Click Re-extract to fill it.")
+                    .chromeFont(.caption)
+                    .chromeForeground(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

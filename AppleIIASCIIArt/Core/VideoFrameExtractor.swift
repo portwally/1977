@@ -15,9 +15,9 @@ import CoreImage
 /// index, side-stepping whatever state gets stuck.
 ///
 /// Each yielded frame is downsampled via CIImage to ≤ 320 px on the long
-/// edge — plenty of resolution for ASCII conversion, small enough that
-/// the cached `[NSImage]` for re-conversion stays under ~1.5 GB even for
-/// a feature-length film.
+/// edge — plenty of resolution for ASCII conversion. The view model
+/// stores each frame JPEG-encoded and stops at the disk's capacity, so
+/// memory stays bounded.
 enum VideoFrameExtractor {
 
     enum ExtractError: Error, LocalizedError {

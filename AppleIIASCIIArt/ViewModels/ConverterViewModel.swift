@@ -296,8 +296,30 @@ class ConverterViewModel: ObservableObject {
                     }
                     let result40 = await task40.value
                     let result80 = await task80.value
+
+                    // The .BIN screen dumps hold exactly one 24-row screen.
+                    // With "48 rows" selected, convert them separately at
+                    // 24 rows so the whole picture fits (the crop already
+                    // matches one screen's aspect). ART40/ART80.BAS keep the
+                    // user's row count and scroll.
+                    var screen40 = result40
+                    var screen80 = result80
+                    if snap.rowCount != 24 {
+                        var b40 = s40; b40.rowCount = 24
+                        var b80 = s80; b80.rowCount = 24
+                        let t40 = Task.detached(priority: .userInitiated) {
+                            ASCIIConverter.convert(image: image, settings: b40, customRamp: ramp)
+                        }
+                        let t80 = Task.detached(priority: .userInitiated) {
+                            ASCIIConverter.convert(image: image, settings: b80, customRamp: ramp)
+                        }
+                        screen40 = await t40.value
+                        screen80 = await t80.value
+                    }
                     try await DiskExporter.save(result40: result40,
                                                  result80: result80,
+                                                 screen40: screen40,
+                                                 screen80: screen80,
                                                  to: url)
                 } catch {
                     await MainActor.run { self.errorMessage = error.localizedDescription }

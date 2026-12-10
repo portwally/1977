@@ -6,8 +6,11 @@ struct CharacterRamp: Equatable, Identifiable, Hashable {
     let characters: [Character]
 
     func character(forBrightness brightness: Double) -> Character {
+        // Equal-width bins: each character covers 1/count of the range.
+        // (Scaling by count-1 instead would give the last character only
+        // brightness 1.0 exactly, so it would almost never appear.)
         let clamped = max(0.0, min(1.0, brightness))
-        let index = Int(clamped * Double(characters.count - 1))
+        let index = min(characters.count - 1, Int(clamped * Double(characters.count)))
         return characters[index]
     }
 

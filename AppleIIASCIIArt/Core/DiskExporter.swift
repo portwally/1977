@@ -36,9 +36,13 @@ struct DiskExporter {
     }
 
     /// Async — copies the bundled template to `url`, then adds both the 40-col
-    /// and 80-col renderings of the image.
+    /// and 80-col renderings of the image. `result40/80` feed the PRINT
+    /// programs (any row count); `screen40/80` feed the one-screen .BIN
+    /// dumps and must be 24 rows.
     static func save(result40: ASCIIResult,
                      result80: ASCIIResult,
+                     screen40: ASCIIResult,
+                     screen80: ASCIIResult,
                      to url: URL) async throws {
         // Locate the bundled template
         guard let templateURL = Bundle.main.url(forResource: "ProDOS_2_0_3", withExtension: "po") else {
@@ -72,7 +76,7 @@ struct DiskExporter {
         try await addFile(to: url, name: "ART40.BAS",
                           data: print40Tokens, type: 0xFC, aux: 0x0801)
 
-        let bin40 = AppleIIScreenMemory.buildScreen40(grid: result40.grid)
+        let bin40 = AppleIIScreenMemory.buildScreen40(grid: screen40.grid)
         try await addFile(to: url, name: "ART40.BIN",
                           data: bin40, type: 0x06, aux: 0x2000)
 
@@ -85,7 +89,7 @@ struct DiskExporter {
         try await addFile(to: url, name: "ART80.BAS",
                           data: print80Tokens, type: 0xFC, aux: 0x0801)
 
-        let bin80 = AppleIIScreenMemory.buildScreen80(grid: result80.grid)
+        let bin80 = AppleIIScreenMemory.buildScreen80(grid: screen80.grid)
         try await addFile(to: url, name: "ART80.BIN",
                           data: bin80, type: 0x06, aux: 0x4000)
 

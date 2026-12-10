@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 import UniformTypeIdentifiers
 import AVFoundation
+import ImageIO
 
 /// Which Apple II output mode(s) to include on the exported disk.
 /// Six combinations: TEXT 40 / 80 / both, and color LORES 40 / DLORES 80 /
@@ -68,7 +69,10 @@ final class VideoConverterViewModel: ObservableObject {
 
     // MARK: - Outputs / state
 
-    @Published var rawFrames:       [NSImage]          = []
+    /// Extracted source frames, JPEG-encoded (see `FrameStore`) — about
+    /// 30× smaller than keeping decoded images. Kept so setting changes
+    /// can re-convert without re-reading the movie.
+    @Published var rawFrames:       [Data]             = []
     @Published var frames40:        [ASCIIResult]      = []  // text 40-col
     @Published var frames80:        [ASCIIResult]      = []  // text 80-col
     @Published var framesLo:        [LoresFrameResult] = []  // LORES 40
@@ -81,7 +85,18 @@ final class VideoConverterViewModel: ObservableObject {
     @Published var statusMessage:   String = ""
     @Published var errorMessage:    String?
 
+    /// True if the last extraction stopped at the disk capacity in force
+    /// at the time rather than at the end of the movie.
+    @Published private(set) var extractionHitDiskLimit = false
+
     // MARK: - Computed
+
+    /// True when the last extraction was cut off by the disk capacity and
+    /// the selected disk + mode now hold more (e.g. after switching to a
+    /// bigger disk) — the user can Re-extract to fill the disk.
+    var canExtractMore: Bool {
+        extractionHitDiskLimit && !rawFrames.isEmpty && rawFrames.count < maxFrames
+    }
 
     /// True while any background job owns the frame buffers. New loads,
     /// re-extracts and exports are refused until it clears.
@@ -158,6 +173,10 @@ final class VideoConverterViewModel: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var reconvertTask: Task<Void, Never>?
+    /// Bumped for every re-convert; a pass only publishes results if it
+    /// is still the latest one.
+    private var reconvertGeneration = 0
+    private var processingTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     /// Set when settings change while frames are still being extracted;
     /// the finished frames are re-converted once extraction ends.
@@ -243,39 +262,68 @@ final class VideoConverterViewModel: ObservableObject {
     func loadVideo(from url: URL) async {
         guard !isBusy else { return }
         AppDebugLog.shared.clear()
-        appLog("VM [v4]: loadVideo START url=\(url.lastPathComponent)")
         videoURL  = url
         videoName = url.deletingPathExtension().lastPathComponent
 
         do {
             videoDuration = try await VideoFrameExtractor.duration(of: url)
-            appLog("VM [v4]: loadVideo got videoDuration=\(String(format: "%.3f", videoDuration))s from duration(of:)")
             statusMessage = "Loaded: \(videoName) — \(formatDuration(videoDuration))"
             rawFrames     = []
             frames40      = []
             frames80      = []
             framesLo      = []
             framesDl      = []
+            extractionHitDiskLimit = false
             previewFrameIndex = 0
             // Kick off extraction + conversion automatically.
-            await processFrames()
+            startProcessing()
         } catch {
-            appLog("VM [v4]: loadVideo FAILED \(error.localizedDescription)")
             errorMessage = "Could not load video: \(error.localizedDescription)"
         }
     }
 
     // MARK: - Processing pipeline
 
+    /// Start (or restart) frame extraction in a task the Stop button and
+    /// window close can cancel.
+    func startProcessing() {
+        guard videoURL != nil, !isBusy else { return }
+        processingTask = Task { [weak self] in
+            await self?.processFrames()
+        }
+    }
+
+    /// Stop a running extraction (frames extracted so far are kept) and
+    /// any re-conversion. Called by the Stop button and on window close.
+    func cancelProcessing() {
+        processingTask?.cancel()
+        if reconvertTask != nil, !isExtracting {
+            reconvertTask?.cancel()
+            reconvertTask = nil
+            reconvertGeneration += 1
+            if isConverting {
+                isConverting  = false
+                statusMessage = "Stopped · settings not applied to every frame"
+            }
+        }
+    }
+
     /// Stream frames from the loaded video and convert each one as it
-    /// arrives. Single-pass: each frame is extracted, immediately turned
-    /// into ASCIIResult(s), then released. Memory usage stays bounded
-    /// (~300 KB live × small backbuffer) regardless of video length.
-    func processFrames() async {
+    /// arrives. Each source frame is stored JPEG-encoded in `rawFrames`
+    /// (for later re-conversion) and converted from that same decoded
+    /// copy, so re-converting with unchanged settings gives identical
+    /// results.
+    ///
+    /// Extraction stops at the selected disk's capacity for the selected
+    /// mode(s): frames past it would never be exported. If the user later
+    /// picks a bigger disk, Disk Info offers Re-extract (`canExtractMore`).
+    private func processFrames() async {
         guard let url = videoURL, !isExtracting, !isConverting, !isExporting else { return }
 
         // Stop any preview playback before we wipe the frame arrays.
         stopPlayback()
+        reconvertTask?.cancel()
+        reconvertPending = false
 
         isExtracting  = true
         isConverting  = true
@@ -283,7 +331,6 @@ final class VideoConverterViewModel: ObservableObject {
         statusMessage = "Extracting frames…"
 
         let fps      = targetFPS
-        let cap      = max(1, maxFrames)
         let ramp     = effectiveRamp
         var s40      = settings; s40.platform = .appleII40
         var s80      = settings; s80.platform = .appleII80
@@ -300,36 +347,21 @@ final class VideoConverterViewModel: ObservableObject {
         framesDl          = []
         previewFrameIndex = 0
 
-        var newRaw: [NSImage]          = []
+        var newRaw: [Data]             = []
         var new40:  [ASCIIResult]      = []
         var new80:  [ASCIIResult]      = []
         var newLo:  [LoresFrameResult] = []
         var newDl:  [LoresFrameResult] = []
-        var seenTotal = 0
 
-        // Compute the expected frame count from the already-verified
-        // video duration so the status bar can show it before extraction
-        // starts (and so we don't depend on AVFoundation re-loading the
-        // duration consistently inside the extractor).
-        appLog("VM [v4]: processFrames START url=\(url.lastPathComponent)")
-        appLog("VM [v4]: diskFormat=\(diskFormat.rawValue) maxFramesForDisk=\(cap) — IGNORED for extraction")
-        // **Decouple extraction from disk format.** Disk size is an
-        // export-time decision; extracting only `disk.maxFrames` frames
-        // means switching to a bigger disk later requires re-opening the
-        // file. Instead extract by source-video length, capped at a
-        // generous absolute ceiling so a 4-hour rip doesn't OOM.
-        let absoluteCap = 30_000
-        let extractionCap = min(max(1, Int(floor(videoDuration * fps)) + 1), absoluteCap)
-        appLog("VM [v4]: videoDuration=\(String(format: "%.3f", videoDuration))s fps=\(fps) " +
-               "extractionCap=\(extractionCap) (source-bound, NOT disk-bound) colMode=\(colMode.rawValue)")
+        // Frames in the source at this fps, and how many of them we take:
+        // no more than the selected disk can hold.
+        let available     = max(1, Int(floor(videoDuration * fps)) + 1)
+        let extractionCap = min(available, max(1, maxFrames))
+        extractionHitDiskLimit = false
 
-        let expectedTotal = extractionCap
-        appLog("VM [v4]: expectedTotal = \(expectedTotal) frames")
-
-        statusMessage = "Processing from \(String(format: "%.1f", videoDuration))s source → \(expectedTotal) frames…"
+        statusMessage = "Processing \(extractionCap) frames…"
 
         do {
-            appLog("VM [v4]: calling streamFrames(durationOverride: \(videoDuration), maxFrames: \(extractionCap))")
             let stream = VideoFrameExtractor.streamFrames(
                 from: url,
                 fps: fps,
@@ -338,62 +370,28 @@ final class VideoConverterViewModel: ObservableObject {
             )
             for try await chunk in stream {
                 if Task.isCancelled { break }
-                seenTotal = chunk.total
 
-                // Conversion runs OFF the main actor. Tries the Metal GPU
-                // path first (text + LORES); falls back to CPU per-mode
-                // if Metal isn't available. Returns up to 4 grids per
-                // frame: 40/80 text + 40/80 LORES.
+                // Encoding + conversion run OFF the main actor. Tries the
+                // Metal GPU path first (text + LORES); falls back to CPU
+                // per-mode if Metal isn't available.
                 let img = chunk.image
-                let conv: (t40: ASCIIResult?, t80: ASCIIResult?,
-                           lo:  LoresFrameResult?, dl: LoresFrameResult?) =
+                let conv: (raw: Data?, t40: ASCIIResult?, t80: ASCIIResult?,
+                           lo: LoresFrameResult?, dl: LoresFrameResult?) =
                     await Task.detached(priority: .userInitiated) {
-                    let metal = MetalASCIIConverter.shared
-                    var t40: ASCIIResult?     = nil
-                    var t80: ASCIIResult?     = nil
-                    var lo:  LoresFrameResult? = nil
-                    var dl:  LoresFrameResult? = nil
-
-                    // Text path (40 / 80) — Metal with CPU fallback.
-                    if want40 || want80 {
-                        if let m = metal {
-                            (t40, t80) = m.convertBoth(
-                                image: img,
-                                settings40: want40 ? s40 : nil,
-                                settings80: want80 ? s80 : nil,
-                                customRamp: ramp
-                            )
-                        }
-                        if want40, t40 == nil {
-                            t40 = ASCIIConverter.convert(image: img, settings: s40, customRamp: ramp)
-                        }
-                        if want80, t80 == nil {
-                            t80 = ASCIIConverter.convert(image: img, settings: s80, customRamp: ramp)
-                        }
+                    guard let raw = FrameStore.encode(img),
+                          let decoded = FrameStore.decode(raw) else {
+                        return (nil, nil, nil, nil, nil)
                     }
-
-                    // LORES path (40 / 80) — Metal with CPU fallback.
-                    if wantLo || wantDl {
-                        if let m = metal {
-                            (lo, dl) = m.convertLores(
-                                image: img,
-                                lores40:  wantLo,
-                                dlores80: wantDl,
-                                settings: snapshot
-                            )
-                        }
-                        if wantLo, lo == nil {
-                            lo = LoresConverter.convert(image: img, cols: 40, settings: snapshot)
-                        }
-                        if wantDl, dl == nil {
-                            dl = LoresConverter.convert(image: img, cols: 80, settings: snapshot)
-                        }
-                    }
-
-                    return (t40, t80, lo, dl)
+                    let c = Self.convertFrame(decoded,
+                                              want40: want40, want80: want80,
+                                              wantLo: wantLo, wantDl: wantDl,
+                                              s40: s40, s80: s80,
+                                              snapshot: snapshot, ramp: ramp)
+                    return (raw, c.t40, c.t80, c.lo, c.dl)
                 }.value
 
-                newRaw.append(img)
+                guard let raw = conv.raw else { continue }
+                newRaw.append(raw)
                 if let r = conv.t40 { new40.append(r) }
                 if let r = conv.t80 { new80.append(r) }
                 if let r = conv.lo  { newLo.append(r) }
@@ -402,12 +400,6 @@ final class VideoConverterViewModel: ObservableObject {
                 let done = chunk.index + 1
                 progress = Double(done) / Double(chunk.total)
                 statusMessage = "Processing frame \(done) / \(chunk.total)…"
-                // Log only sparsely so we don't drown the debug panel —
-                // the per-chunk logs in the extractor already give us
-                // the per-30s granularity.
-                if done == 1 || done % 100 == 0 {
-                    appLog("VM [v4]: consumed frame \(done) / chunk.total=\(chunk.total)")
-                }
 
                 // Publish partial results every 25 frames so the preview
                 // can scrub through what's been processed so far.
@@ -423,6 +415,8 @@ final class VideoConverterViewModel: ObservableObject {
             errorMessage  = error.localizedDescription
         }
 
+        let cancelled = Task.isCancelled
+        extractionHitDiskLimit = !cancelled && extractionCap < available
         rawFrames     = newRaw
         frames40      = new40
         frames80      = new80
@@ -431,17 +425,16 @@ final class VideoConverterViewModel: ObservableObject {
         isExtracting  = false
         isConverting  = false
         progress      = 1.0
+        processingTask = nil
 
         let count = newRaw.count
-        let effectiveTotal = max(seenTotal, expectedTotal)
-        let dropped = max(0, effectiveTotal - count)
-        appLog("VM [v4]: processFrames END count=\(count) seenTotal=\(seenTotal) expectedTotal=\(expectedTotal) effectiveTotal=\(effectiveTotal) dropped=\(dropped)")
-        if dropped > 0 {
-            statusMessage = "Ready · \(count) / \(effectiveTotal) frames (lost \(dropped)) · " +
-                            "\(String(format: "%.1f", estimatedDuration)) s playback"
+        let playback = "\(String(format: "%.1f", estimatedDuration)) s playback"
+        if cancelled {
+            statusMessage = "Stopped · \(count) frame\(count == 1 ? "" : "s") · \(playback)"
+        } else if count < extractionCap {
+            statusMessage = "Ready · \(count) / \(extractionCap) frames (lost \(extractionCap - count)) · \(playback)"
         } else {
-            statusMessage = "Ready · \(count) frame\(count == 1 ? "" : "s") · " +
-                            "\(String(format: "%.1f", estimatedDuration)) s playback"
+            statusMessage = "Ready · \(count) frame\(count == 1 ? "" : "s") · \(playback)"
         }
         previewFrameIndex = 0
 
@@ -451,9 +444,57 @@ final class VideoConverterViewModel: ObservableObject {
         }
     }
 
+    /// Convert one decoded source frame into every grid the mode needs.
+    /// Metal first, CPU fallback per grid. Safe to call off the main actor.
+    nonisolated private static func convertFrame(
+        _ img: NSImage,
+        want40: Bool, want80: Bool, wantLo: Bool, wantDl: Bool,
+        s40: ConversionSettings, s80: ConversionSettings,
+        snapshot: ConversionSettings, ramp: CharacterRamp
+    ) -> (t40: ASCIIResult?, t80: ASCIIResult?, lo: LoresFrameResult?, dl: LoresFrameResult?) {
+        let metal = MetalASCIIConverter.shared
+        var t40: ASCIIResult?      = nil
+        var t80: ASCIIResult?      = nil
+        var lo:  LoresFrameResult? = nil
+        var dl:  LoresFrameResult? = nil
+
+        if want40 || want80 {
+            if let m = metal {
+                (t40, t80) = m.convertBoth(image: img,
+                                           settings40: want40 ? s40 : nil,
+                                           settings80: want80 ? s80 : nil,
+                                           customRamp: ramp)
+            }
+            if want40, t40 == nil {
+                t40 = ASCIIConverter.convert(image: img, settings: s40, customRamp: ramp)
+            }
+            if want80, t80 == nil {
+                t80 = ASCIIConverter.convert(image: img, settings: s80, customRamp: ramp)
+            }
+        }
+        if wantLo || wantDl {
+            if let m = metal {
+                (lo, dl) = m.convertLores(image: img, lores40: wantLo,
+                                          dlores80: wantDl, settings: snapshot)
+            }
+            if wantLo, lo == nil {
+                lo = LoresConverter.convert(image: img, cols: 40, settings: snapshot)
+            }
+            if wantDl, dl == nil {
+                dl = LoresConverter.convert(image: img, cols: 80, settings: snapshot)
+            }
+        }
+        return (t40, t80, lo, dl)
+    }
+
     /// Re-run conversion on the already-extracted `rawFrames` without
     /// touching AVFoundation. Triggered when settings change. Produces
     /// both text and LORES grids as needed by the active mode.
+    ///
+    /// The work runs in a detached task that is itself stored in
+    /// `reconvertTask`, so a newer settings change really cancels it
+    /// (cancelling an outer Task does not reach a `Task.detached` inside
+    /// it). A pass that has been superseded never touches shared state.
     ///
     /// `overrideMode` — pass the new mode explicitly when called from
     /// the `$colMode` sink. Combine's `@Published` publishes in willSet,
@@ -466,6 +507,8 @@ final class VideoConverterViewModel: ObservableObject {
         if isExtracting { reconvertPending = true; return }
         guard !rawFrames.isEmpty else { return }
         reconvertTask?.cancel()
+        reconvertGeneration += 1
+        let generation = reconvertGeneration
 
         let mode     = overrideMode ?? colMode
         let raw      = rawFrames
@@ -477,88 +520,57 @@ final class VideoConverterViewModel: ObservableObject {
         let want80   = mode.includes80
         let wantLo   = mode.includesLores40
         let wantDl   = mode.includesDlores80
-        appLog("VM [v4]: reconvert START mode=\(mode.rawValue) want40=\(want40) want80=\(want80) wantLo=\(wantLo) wantDl=\(wantDl)")
 
         isConverting  = true
         progress      = 0
         statusMessage = "Re-converting \(raw.count) frame\(raw.count == 1 ? "" : "s")…"
 
-        reconvertTask = Task {
-            let result: (f40: [ASCIIResult], f80: [ASCIIResult],
-                         fLo: [LoresFrameResult], fDl: [LoresFrameResult]) =
-                await Task.detached(priority: .userInitiated) {
-                var out40: [ASCIIResult]      = []
-                var out80: [ASCIIResult]      = []
-                var outLo: [LoresFrameResult] = []
-                var outDl: [LoresFrameResult] = []
-                if want40 { out40.reserveCapacity(raw.count) }
-                if want80 { out80.reserveCapacity(raw.count) }
-                if wantLo { outLo.reserveCapacity(raw.count) }
-                if wantDl { outDl.reserveCapacity(raw.count) }
+        // Report progress about every 1% rather than per frame.
+        let progressStep = max(1, raw.count / 100)
 
-                let metal = MetalASCIIConverter.shared
+        reconvertTask = Task.detached(priority: .userInitiated) { [self] in
+            var out40: [ASCIIResult]      = []
+            var out80: [ASCIIResult]      = []
+            var outLo: [LoresFrameResult] = []
+            var outDl: [LoresFrameResult] = []
 
-                for (i, img) in raw.enumerated() {
-                    if Task.isCancelled { return (out40, out80, outLo, outDl) }
+            for (i, data) in raw.enumerated() {
+                if Task.isCancelled { return }
+                guard let img = FrameStore.decode(data) else { continue }
+                let c = Self.convertFrame(img,
+                                          want40: want40, want80: want80,
+                                          wantLo: wantLo, wantDl: wantDl,
+                                          s40: s40, s80: s80,
+                                          snapshot: snapshot, ramp: ramp)
+                if let r = c.t40 { out40.append(r) }
+                if let r = c.t80 { out80.append(r) }
+                if let r = c.lo  { outLo.append(r) }
+                if let r = c.dl  { outDl.append(r) }
 
-                    // Text path
-                    if want40 || want80 {
-                        var t40: ASCIIResult? = nil
-                        var t80: ASCIIResult? = nil
-                        if let m = metal {
-                            (t40, t80) = m.convertBoth(
-                                image: img,
-                                settings40: want40 ? s40 : nil,
-                                settings80: want80 ? s80 : nil,
-                                customRamp: ramp
-                            )
-                        }
-                        if want40, t40 == nil {
-                            t40 = ASCIIConverter.convert(image: img, settings: s40, customRamp: ramp)
-                        }
-                        if want80, t80 == nil {
-                            t80 = ASCIIConverter.convert(image: img, settings: s80, customRamp: ramp)
-                        }
-                        if let r = t40 { out40.append(r) }
-                        if let r = t80 { out80.append(r) }
-                    }
-                    // LORES path
-                    if wantLo || wantDl {
-                        var lo: LoresFrameResult? = nil
-                        var dl: LoresFrameResult? = nil
-                        if let m = metal {
-                            (lo, dl) = m.convertLores(
-                                image: img,
-                                lores40: wantLo,
-                                dlores80: wantDl,
-                                settings: snapshot
-                            )
-                        }
-                        if wantLo, lo == nil {
-                            lo = LoresConverter.convert(image: img, cols: 40, settings: snapshot)
-                        }
-                        if wantDl, dl == nil {
-                            dl = LoresConverter.convert(image: img, cols: 80, settings: snapshot)
-                        }
-                        if let r = lo { outLo.append(r) }
-                        if let r = dl { outDl.append(r) }
-                    }
-
+                if (i + 1) % progressStep == 0 {
                     let p = Double(i + 1) / Double(raw.count)
-                    await MainActor.run { self.progress = p }
+                    await MainActor.run {
+                        guard !Task.isCancelled,
+                              self.reconvertGeneration == generation else { return }
+                        self.progress = p
+                    }
                 }
-                return (out40, out80, outLo, outDl)
-            }.value
+            }
 
-            if Task.isCancelled { return }
-            frames40 = result.f40
-            frames80 = result.f80
-            framesLo = result.fLo
-            framesDl = result.fDl
-            isConverting  = false
-            progress      = 1.0
-            statusMessage = "Ready · \(frameCount) frame\(frameCount == 1 ? "" : "s")"
-            appLog("VM [v4]: reconvert END t40=\(result.f40.count) t80=\(result.f80.count) lo=\(result.fLo.count) dl=\(result.fDl.count)")
+            let r40 = out40, r80 = out80, rLo = outLo, rDl = outDl
+            await MainActor.run {
+                // `cancel()` and generation bumps happen on the main actor,
+                // so this check can't race with a newer pass.
+                guard !Task.isCancelled,
+                      self.reconvertGeneration == generation else { return }
+                self.frames40 = r40
+                self.frames80 = r80
+                self.framesLo = rLo
+                self.framesDl = rDl
+                self.isConverting  = false
+                self.progress      = 1.0
+                self.statusMessage = "Ready · \(self.frameCount) frame\(self.frameCount == 1 ? "" : "s")"
+            }
         }
     }
 
@@ -668,5 +680,25 @@ final class VideoConverterViewModel: ObservableObject {
         let m = total / 60
         let sec = total % 60
         return String(format: "%d:%02d", m, sec)
+    }
+}
+
+/// Compact storage for extracted source frames: JPEG at high quality is
+/// ~10 KB for a 320 px frame versus ~300 KB decoded.
+enum FrameStore {
+    static func encode(_ image: NSImage) -> Data? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
+    static func decode(_ data: Data) -> NSImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg  = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 }
